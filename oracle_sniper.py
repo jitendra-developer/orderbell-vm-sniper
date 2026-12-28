@@ -295,7 +295,8 @@ def run():
         wait = RETRY_INTERVAL
         limit_hits = 0
 
-        for ocpus, mem in SHAPE_CONFIGS:
+        for idx, (ocpus, mem) in enumerate(SHAPE_CONFIGS):
+            has_more = idx + 1 < len(SHAPE_CONFIGS)
             size = f"{ocpus:g} OCPU/{mem:g} GB" if IS_FLEX else "fixed size"
             details = oci.core.models.LaunchInstanceDetails(
                 compartment_id=COMPARTMENT,
@@ -318,11 +319,15 @@ def run():
             except oci.exceptions.ServiceError as err:
                 if is_capacity_error(err):
                     log(f"#{attempt} {size}: out of capacity")
-                    time.sleep(3)
+                    if has_more:
+                        if time.time() + RETRY_INTERVAL > deadline:
+                            log(f"No capacity this run ({attempt} attempt(s)). Next scheduled run will retry.")
+                            return
+                        time.sleep(RETRY_INTERVAL)
                     continue
                 if err.status == 429:
                     log(f"#{attempt} rate limited (429) - backing off")
-                    wait = RETRY_INTERVAL * 3
+                    wait = RETRY_INTERVAL * 2
                     break
                 if err.code == "LimitExceeded" or "limit" in (err.message or "").lower():
                     # Quota partly used elsewhere? A smaller size may still fit.
